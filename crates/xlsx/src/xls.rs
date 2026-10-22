@@ -224,7 +224,7 @@ fn sheet_of(s: &x::Sheet, styles: &[StyleId], unparsed: &mut bool) -> Sheet {
         sheet.default_row_height = pt_to_px(f64::from(h) / 20.0);
     }
     for (&col, c) in &s.columns {
-        let px = col_width_to_px(f64::from(c.width) / 256.0);
+        let px = col_width_to_px(f64::from(c.width) / 256.0, gridcraft_model::DEFAULT_DIGIT_WIDTH);
         let info = LineInfo {
             size: (c.custom_width || px != sheet.default_col_width).then_some(px),
             // fUserSet. craft-xls does not expose fBestFit, so a width AutoFit stored with both

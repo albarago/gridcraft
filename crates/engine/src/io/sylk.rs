@@ -47,7 +47,7 @@ pub fn read(name: &str, bytes: &[u8]) -> Result<(Workbook, Vec<String>)> {
         sheet.set_cell(CellRef::new(row, col), cell);
     }
     for w in &file.column_widths {
-        let size = crate::cmd::format::chars_to_points(w.width) as f32;
+        let size = crate::cmd::format::chars_to_points(w.width, gridcraft_model::DEFAULT_DIGIT_WIDTH) as f32;
         for c in w.first..=w.last {
             sheet.cols.entry(c).or_default().size = Some(size);
         }

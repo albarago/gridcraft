@@ -281,6 +281,8 @@ fn apply_craft_sheet_part(
     for r in rels {
         rel_by_id.entry(r.id.as_str()).or_insert(r);
     }
+    let digit = cx.digit_width();
+    sheet.default_col_width = gridcraft_model::base_col_width(8.0, digit);
     if let Some(fmt) = &sp.features.format {
         if let Some(h) = fmt.default_row_height {
             let px = pt_to_px(h);
@@ -289,20 +291,19 @@ fn apply_craft_sheet_part(
             }
         }
         if let Some(w) = fmt.default_col_width {
-            let px = col_width_to_px(w);
+            let px = col_width_to_px(w, digit);
             if px > 0.0 {
                 sheet.default_col_width = px;
             }
         } else if let Some(b) = fmt.base_col_width {
-            let px = ((f64::from(b.min(255)) * 7.0 + 5.0) / 8.0).ceil() * 8.0;
-            sheet.default_col_width = px as f32;
+            sheet.default_col_width = gridcraft_model::base_col_width(f64::from(b), digit);
         }
     }
     let cols_blocks = sp.root.children.iter().filter(|n| matches!(n, craft_xml::Node::El(e) if e.name == "cols")).count();
     if cols_blocks > 1 {
-        apply_xml_cols(cx, sp, sheet)?;
+        apply_xml_cols(cx, sp, digit, sheet)?;
     } else {
-        apply_craft_cols(cx, &sp.columns, sheet)?;
+        apply_craft_cols(cx, &sp.columns, digit, sheet)?;
     }
     if !skip_merges {
         for m in &sp.merges {
@@ -433,7 +434,7 @@ struct RawCol {
     style: Option<u32>,
 }
 
-fn apply_col_entry(cx: &Ctx<'_>, c: RawCol, remaining: &mut u64, sheet: &mut Sheet) -> Result<(), IoError> {
+fn apply_col_entry(cx: &Ctx<'_>, c: RawCol, remaining: &mut u64, digit: f64, sheet: &mut Sheet) -> Result<(), IoError> {
     let min = c.min;
     let max = c.max.min(MAX_COLS);
     if min == 0 || min > MAX_COLS || max < min {
@@ -441,7 +442,7 @@ fn apply_col_entry(cx: &Ctx<'_>, c: RawCol, remaining: &mut u64, sheet: &mut She
     }
     let mut info = LineInfo::default();
     if let Some(w) = c.width {
-        let px = col_width_to_px(w);
+        let px = col_width_to_px(w, digit);
         // Excel writes customWidth for every width it stores, and bestFit as well for one that
         // AutoFit or a number format sized: only customWidth without bestFit was set by hand.
         info.custom = c.custom_width && !c.best_fit;
@@ -470,7 +471,7 @@ fn apply_col_entry(cx: &Ctx<'_>, c: RawCol, remaining: &mut u64, sheet: &mut She
     Ok(())
 }
 
-fn apply_craft_cols(cx: &Ctx<'_>, cols: &[craft_xlsx::Column], sheet: &mut Sheet) -> Result<(), IoError> {
+fn apply_craft_cols(cx: &Ctx<'_>, cols: &[craft_xlsx::Column], digit: f64, sheet: &mut Sheet) -> Result<(), IoError> {
     let mut remaining = MAX_COLUMN_ASSIGNMENTS;
     for c in cols {
         let raw = RawCol {
@@ -484,12 +485,12 @@ fn apply_craft_cols(cx: &Ctx<'_>, cols: &[craft_xlsx::Column], sheet: &mut Sheet
             collapsed: c.collapsed,
             style: c.style,
         };
-        apply_col_entry(cx, raw, &mut remaining, sheet)?;
+        apply_col_entry(cx, raw, &mut remaining, digit, sheet)?;
     }
     Ok(())
 }
 
-fn apply_xml_cols(cx: &Ctx<'_>, sp: &CraftSheetPart, sheet: &mut Sheet) -> Result<(), IoError> {
+fn apply_xml_cols(cx: &Ctx<'_>, sp: &CraftSheetPart, digit: f64, sheet: &mut Sheet) -> Result<(), IoError> {
     let mut remaining = MAX_COLUMN_ASSIGNMENTS;
     for node in &sp.root.children {
         if let craft_xml::Node::El(cols_el) = node
@@ -508,7 +509,7 @@ fn apply_xml_cols(cx: &Ctx<'_>, sp: &CraftSheetPart, sheet: &mut Sheet) -> Resul
                     collapsed: c.flag("collapsed", false),
                     style: c.attr_u32("style"),
                 };
-                apply_col_entry(cx, raw, &mut remaining, sheet)?;
+                apply_col_entry(cx, raw, &mut remaining, digit, sheet)?;
             }
         }
     }
