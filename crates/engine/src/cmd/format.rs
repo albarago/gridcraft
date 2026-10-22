@@ -1181,4 +1181,18 @@ mod tests {
         assert_eq!(chars_to_points(8.43, 8.0), 72.0);
         assert!((points_to_chars(72.0, 8.0) - 8.38).abs() < 0.01);
     }
+
+    #[test]
+    fn column_width_stays_within_what_a_file_can_store() {
+        let mut s = Session::new();
+        s.new_workbook();
+        // Calibri 11: 255 characters are 1790 px.
+        assert_eq!(gridcraft_model::max_col_width(7.0), 1790.0);
+        assert!(s.execute("home.columnWidth", json!({"cols": "A:A", "width": 1790})).is_ok());
+        assert!(s.execute("home.columnWidth", json!({"cols": "A:A", "width": 1791})).is_err());
+        assert!(s.execute("home.columnWidth", json!({"cols": "A:A", "chars": 255})).is_ok());
+        assert!(s.execute("home.columnWidth", json!({"cols": "A:A", "chars": 256})).is_err());
+        assert!(s.execute("home.defaultWidth", json!({"width": 5000})).is_ok());
+        assert!(s.active().unwrap().wb.active().unwrap().default_col_width <= 1790.0);
+    }
 }
