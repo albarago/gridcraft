@@ -217,7 +217,8 @@ fn select_object(app: &mut SheetApp, p: &Json) -> Outcome {
         app.selected_object = None;
         return ok(Json::Null);
     };
-    let Some(sh) = app.session.active().and_then(|d| d.wb.active()) else { return err("no document") };
+    let Some(d) = app.session.active() else { return err("no document") };
+    let Some(sh) = d.wb.active() else { return err("no document") };
     let found = u32::try_from(id).ok().and_then(|id| match p.get("kind").and_then(Json::as_str) {
         Some(k) => ObjKind::parse(k).map(|k| ObjRef::new(k, id)).filter(|o| sh.has_object(*o)),
         None => sh.object_ref(id),

@@ -565,3 +565,66 @@ fn mac_density_matches_excel_for_mac() {
     let d = Density::mac(&book("Calibri", f32::NAN));
     assert!(d.cols.is_finite() && (0.5..=2.0).contains(&d.cols));
 }
+
+#[test]
+fn ink_points_stay_in_their_column_at_mac_density() {
+    use gridcraft_engine::model::{StyleTable, Workbook};
+    let mut wb = Workbook::new();
+    let mut normal = wb.styles.get(gridcraft_engine::model::StyleId::DEFAULT).clone();
+    (normal.font.name, normal.font.size) = ("Calibri".into(), 11.0);
+    wb.styles = StyleTable::with_default(normal);
+    let sh = Sheet::new("S");
+    let geo = Geo::with_density(&sh, Rect::from_min_size(pos2(0.0, 0.0), vec2(1440.0, 900.0)), vec2(0.0, 0.0), Density::mac(&wb));
+    assert!(geo.zx > geo.z);
+    // Just inside column B's right edge: the point is in B on the sheet and draws back there.
+    let r = geo.cell_rect(&sh, CellRef::new(3, 1));
+    let p = pos2(r.right() - 1.0, r.center().y);
+    let q = geo.sheet_point(&sh, p);
+    assert_eq!(sh.col_at(q[0] as f64), 1);
+    let back = geo.screen_point(&sh, q);
+    assert!((back - p).length() < 0.01, "{p:?} drew back at {back:?}");
+    // A saved stroke from B to D lies where the pen drew it, not at the object scale.
+    let drawn = [pos2(geo.x(&sh, 1) + 5.0, 60.0), pos2(geo.x(&sh, 2) + 30.0, 75.0), pos2(geo.x(&sh, 3) + 20.0, 90.0)];
+    assert_ink_drawn_where_the_pen_was(&geo, &sh, &drawn);
+    // So does one across the freeze line, with the columns under the frozen ones scrolled away.
+    let mut sh = Sheet::new("S");
+    sh.freeze = Some((2, 2));
+    let scroll = vec2(3.0 * sh.default_col_width + 8.0, 0.0);
+    let geo = Geo::with_density(&sh, Rect::from_min_size(pos2(0.0, 0.0), vec2(1440.0, 900.0)), scroll, Density::mac(&wb));
+    let drawn = [pos2(geo.x(&sh, 0) + 10.0, 60.0), pos2(geo.x(&sh, 1) + 20.0, 70.0), pos2(geo.x(&sh, 6) + 15.0, 90.0)];
+    assert!(drawn[2].x > drawn[1].x, "column G is right of the freeze line");
+    assert_ink_drawn_where_the_pen_was(&geo, &sh, &drawn);
+    // A flat stroke still has a height.
+    assert_ink_drawn_where_the_pen_was(&geo, &sh, &[pos2(geo.x(&sh, 6) + 5.0, 80.0), pos2(geo.x(&sh, 7) + 5.0, 80.0)]);
+}
+
+/// Saves a pen stroke through `drawn` as `draw.stroke` does, then checks that its painted points
+/// and its rectangle are where the pen was.
+fn assert_ink_drawn_where_the_pen_was(geo: &Geo, sh: &Sheet, drawn: &[Pos2]) {
+    use gridcraft_engine::model::{Anchor, AnchorMode, Color, Shape, ShapeKind};
+    let pts: Vec<[f32; 2]> = drawn.iter().map(|p| geo.sheet_point(sh, *p)).collect();
+    let (minx, miny) = (pts.iter().map(|q| q[0]).fold(f32::INFINITY, f32::min), pts.iter().map(|q| q[1]).fold(f32::INFINITY, f32::min));
+    let (maxx, maxy) = (pts.iter().map(|q| q[0]).fold(0.0, f32::max), pts.iter().map(|q| q[1]).fold(0.0, f32::max));
+    let cell = CellRef::new(sh.row_at(miny as f64), sh.col_at(minx as f64));
+    let anchor = Anchor {
+        cell,
+        dx: minx - sh.col_left(cell.col) as f32,
+        dy: miny - sh.row_top(cell.row) as f32,
+        width: maxx - minx,
+        height: maxy - miny,
+        mode: AnchorMode::Absolute,
+    };
+    let text = pts.iter().map(|q| format!("{:.1},{:.1}", q[0] - minx, q[1] - miny)).collect::<Vec<_>>().join(";");
+    let ink = Shape { id: 1, kind: ShapeKind::Ink, anchor, fill: Color::Auto, line: Color::Auto, text, format: Default::default() };
+    let painted = crate::chartview::ink_screen_points(geo, sh, &ink);
+    assert_eq!(painted.len(), drawn.len());
+    for (p, d) in painted.iter().zip(drawn) {
+        assert!((*p - *d).length() < 0.2, "drawn at {d:?}, painted at {p:?}");
+    }
+    let r = crate::chartview::shape_rect(geo, sh, &ink);
+    assert!(drawn.iter().all(|d| r.expand(0.2).contains(*d)), "{r:?} misses {drawn:?}");
+    // The rectangle covers the stroke's width too, so a flat stroke is never culled or missed.
+    let w = gridcraft_engine::cmd::draw::ink_width(&ink) * geo.z;
+    assert!(r.width() >= w && r.height() >= w, "{r:?} is thinner than the {w} px stroke");
+}
+
