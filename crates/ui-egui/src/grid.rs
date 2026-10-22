@@ -62,6 +62,34 @@ pub const COL_HEADER_H: f32 = 21.0;
 /// which matches desktop spreadsheet density (a default 20 px row is 16 pt tall).
 pub const DISPLAY_SCALE: f32 = 0.8;
 
+/// How sheet units (96-dpi pixels) map to screen points at 100% zoom.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Density {
+    /// Points per sheet unit for rows, text and objects.
+    pub scale: f32,
+    /// Extra factor for column widths.
+    pub cols: f32,
+}
+
+impl Density {
+    pub const DESKTOP: Density = Density { scale: DISPLAY_SCALE, cols: 1.0 };
+
+    /// Excel for Mac's density: a point is a pixel (sheet units × 0.75), and columns count in the
+    /// Normal font's digit width at 72 dpi instead of 96 (6 px for Calibri 11 and 12, so its columns
+    /// are wider next to the text than on Windows).
+    pub fn mac(wb: &Workbook) -> Density {
+        let f = &wb.styles.get(gridcraft_engine::model::StyleId::DEFAULT).font;
+        let digit72 = gridcraft_engine::model::max_digit_width_at(&f.name, f.size, 72.0);
+        let cols = digit72 / (wb.digit_width().max(1.0) * 0.75);
+        Density { scale: 0.75, cols: if cols.is_finite() { (cols as f32).clamp(0.5, 2.0) } else { 1.0 } }
+    }
+
+    /// The density the grid draws `wb` at: Excel for Mac's when `mac` is on.
+    pub fn of(wb: &Workbook, mac: bool) -> Density {
+        if mac { Density::mac(wb) } else { Density::DESKTOP }
+    }
+}
+
 /// The zoom percentages a Ctrl+wheel notch steps between: four per doubling (about 20% apart),
 /// so 25, 50, 100, 200 and 400 are on it. Excel steps 15 points a notch instead; the status bar's
 /// Zoom In / Zoom Out buttons keep their 10% steps.
@@ -298,6 +326,8 @@ pub struct ListPickerItems {
 
 #[derive(Default)]
 pub struct GridState {
+    /// Uses the worksheet density of Excel for Mac on the native macOS app.
+    pub mac_density: bool,
     /// The active sheet's line positions and outlines, kept with a weak reference to the sheet
     /// they were built from: while it still upgrades to the very sheet shown, the sheet hasn't
     /// changed (every change goes through `Arc::make_mut`, which moves or copies a sheet that
@@ -499,7 +529,7 @@ impl WheelZoom {
 /// Row and column heading labels grow with the zoom as the cells do, as in Excel (at 400% the
 /// labels are four times their 100% size), and never get smaller than a readable 8.5 points.
 pub(crate) fn heading_font_size(zoom: f32) -> f32 {
-    (11.5 * (zoom / DISPLAY_SCALE)).max(8.5)
+    (11.5 * zoom).max(8.5)
 }
 
 #[cfg(test)]

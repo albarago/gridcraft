@@ -1,4 +1,4 @@
-use super::{Arc, COL_HEADER_H, CellRef, DISPLAY_SCALE, LineIndex, MAX_COLS, MAX_ROWS, Pos2, RangeRef, Rect, Sheet, pos2};
+use super::{Arc, COL_HEADER_H, CellRef, DISPLAY_SCALE, Density, LineIndex, MAX_COLS, MAX_ROWS, Pos2, RangeRef, Rect, Sheet, pos2};
 
 /// Geometry of the grid for one frame (handles zoom and frozen panes).
 #[derive(Clone)]
@@ -6,6 +6,9 @@ pub struct Geo {
     pub rect: Rect,
     pub cells: Rect,
     pub z: f32,
+    /// Screen points per sheet unit for column widths.
+    pub zx: f32,
+    pub zoom: f32,
     pub header_w: f32,
     pub header_h: f32,
     /// The outline bands (grouped rows / columns): left of the row headers and above the column
@@ -61,12 +64,17 @@ impl SheetLines {
 
 impl Geo {
     pub fn new(sh: &Sheet, rect: Rect, scroll: egui::Vec2) -> Geo {
-        Geo::with_lines(sh, rect, scroll, &SheetLines::of(sh))
+        Geo::with_density(sh, rect, scroll, Density::DESKTOP)
+    }
+
+    pub fn with_density(sh: &Sheet, rect: Rect, scroll: egui::Vec2, density: Density) -> Geo {
+        Geo::with_lines(sh, rect, scroll, &SheetLines::of(sh), density)
     }
     /// [`Geo::new`] with the sheet's `lines` already built (`SheetLines::of(sh)`).
-    pub fn with_lines(sh: &Sheet, rect: Rect, scroll: egui::Vec2, lines: &SheetLines) -> Geo {
+    pub fn with_lines(sh: &Sheet, rect: Rect, scroll: egui::Vec2, lines: &SheetLines, density: Density) -> Geo {
         let zoom = (sh.zoom as f32 / 100.0).clamp(0.1, 4.0);
-        let z = zoom * DISPLAY_SCALE;
+        let z = zoom * density.scale;
+        let zx = z * density.cols;
         let header_h = if sh.show_headings { (COL_HEADER_H * zoom.max(0.75)).round() } else { 0.0 };
         let ri = lines.ri.clone();
         let ci = lines.ci.clone();
@@ -74,7 +82,7 @@ impl Geo {
         let digits = (last_row as f32).log10().floor() as i32 + 1;
         let header_w = if sh.show_headings { ((digits.max(2) as f32 * 7.0 + 14.0) * zoom.max(0.75)).round() } else { 0.0 };
         let (fr, fc) = sh.freeze.unwrap_or((0, 0));
-        let frozen_w = (ci.start(fc) as f32) * z;
+        let frozen_w = (ci.start(fc) as f32) * zx;
         let frozen_h = (ri.start(fr) as f32) * z;
         let row_outline = lines.row_outline.clone();
         let col_outline = lines.col_outline.clone();
@@ -94,6 +102,8 @@ impl Geo {
             rect,
             cells,
             z,
+            zx,
+            zoom,
             header_w,
             header_h,
             band_w,
@@ -127,9 +137,11 @@ impl Geo {
     }
     /// [`Geo::paged`] with the sheet's `lines` already built.
     pub fn paged_with_lines(sh: &Sheet, rect: Rect, scroll: egui::Vec2, grid: Arc<gridcraft_engine::paper::PageGrid>, lines: &SheetLines) -> Geo {
-        let mut g = Geo::with_lines(sh, rect, scroll, lines);
+        let mut g = Geo::with_lines(sh, rect, scroll, lines, Density::DESKTOP);
         let zoom = (sh.zoom as f32 / 100.0).clamp(0.1, 4.0);
-        g.z = zoom * DISPLAY_SCALE * grid.scale.clamp(0.1, 4.0);
+        g.zoom = zoom * grid.scale.clamp(0.1, 4.0);
+        g.z = g.zoom * DISPLAY_SCALE;
+        g.zx = g.z;
         (g.fr, g.fc, g.frozen_w, g.frozen_h) = (0, 0, 0.0, 0.0);
         g.paper = Some(grid);
         g
@@ -141,7 +153,7 @@ impl Geo {
         }
         match &self.paper {
             Some(pg) => pg.on_cells(
-                self.scroll.x as f64 + ((p.x - self.cells.left()) / self.z) as f64,
+                self.scroll.x as f64 + ((p.x - self.cells.left()) / self.zx) as f64,
                 self.scroll.y as f64 + ((p.y - self.cells.top()) / self.z) as f64,
             ),
             None => true,
@@ -177,12 +189,12 @@ impl Geo {
     }
     pub fn x(&self, _sh: &Sheet, col: u32) -> f32 {
         if let Some(pg) = &self.paper {
-            return self.cells.left() + (pg.col_x(col) - self.scroll.x as f64) as f32 * self.z;
+            return self.cells.left() + (pg.col_x(col) - self.scroll.x as f64) as f32 * self.zx;
         }
         if col < self.fc {
-            self.cells.left() + self.ci.start(col) as f32 * self.z
+            self.cells.left() + self.ci.start(col) as f32 * self.zx
         } else {
-            self.cells.left() + self.frozen_w + (self.ci.start(col) as f32 - self.ci.start(self.fc) as f32 - self.scroll.x) * self.z
+            self.cells.left() + self.frozen_w + (self.ci.start(col) as f32 - self.ci.start(self.fc) as f32 - self.scroll.x) * self.zx
         }
     }
     pub fn y(&self, _sh: &Sheet, row: u32) -> f32 {
@@ -197,8 +209,12 @@ impl Geo {
     }
     /// Screen x of `col`'s right edge. Not `x(col + 1)`: across the freeze line (and between
     /// pages) the next column is laid out elsewhere (#2544).
+    pub fn col_w(&self, sh: &Sheet, col: u32) -> f32 {
+        sh.col_width(col) * self.zx
+    }
+
     pub fn x_end(&self, sh: &Sheet, col: u32) -> f32 {
-        self.x(sh, col) + sh.col_width(col) * self.z
+        self.x(sh, col) + self.col_w(sh, col)
     }
     /// Screen y of `row`'s bottom edge (see `x_end`).
     pub fn y_end(&self, sh: &Sheet, row: u32) -> f32 {
@@ -218,13 +234,13 @@ impl Geo {
     }
     pub fn col_at(&self, _sh: &Sheet, x: f32) -> u32 {
         if let Some(pg) = &self.paper {
-            return pg.col_at(self.scroll.x as f64 + ((x - self.cells.left()) / self.z) as f64);
+            return pg.col_at(self.scroll.x as f64 + ((x - self.cells.left()) / self.zx) as f64);
         }
-        let dx = (x - self.cells.left()) / self.z;
-        if dx < self.frozen_w / self.z {
+        let dx = (x - self.cells.left()) / self.zx;
+        if dx < self.frozen_w / self.zx {
             self.ci.at(dx.max(0.0) as f64)
         } else {
-            self.ci.at(self.ci.start(self.fc) + self.scroll.x as f64 + (dx - self.frozen_w / self.z) as f64)
+            self.ci.at(self.ci.start(self.fc) + self.scroll.x as f64 + (dx - self.frozen_w / self.zx) as f64)
         }
     }
     pub fn row_at(&self, _sh: &Sheet, y: f32) -> u32 {
@@ -261,7 +277,7 @@ impl Geo {
     pub(super) fn scroll_cols(&self, _sh: &Sheet) -> (u32, u32) {
         let left = self.ci.start(self.fc) + self.scroll.x as f64;
         let c0 = self.ci.at(left).max(self.fc);
-        let c1 = self.ci.at(left + ((self.cells.width() - self.frozen_w) / self.z) as f64).min(MAX_COLS - 1);
+        let c1 = self.ci.at(left + ((self.cells.width() - self.frozen_w) / self.zx) as f64).min(MAX_COLS - 1);
         (c0, c1)
     }
     /// Screen areas of the panes (frozen rows/columns or the scrolling part) that hold part of `r`.

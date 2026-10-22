@@ -224,7 +224,7 @@ fn select_object(app: &mut SheetApp, p: &Json) -> Outcome {
     });
     let Some(o) = found else { return err("no such object on the active sheet") };
     let rect = app.grid.rect.and_then(|r| {
-        let geo = crate::grid::Geo::new(sh, r, app.view().scroll);
+        let geo = crate::grid::Geo::with_density(sh, r, app.view().scroll, crate::grid::Density::of(&d.wb, app.grid.mac_density));
         crate::chartview::object_rect(&geo, sh, o).map(|r| geo.mirror_rect(r))
     });
     app.selected_object = Some(o);

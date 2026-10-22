@@ -48,7 +48,7 @@ pub fn table_headings(geo: &Geo, sh: &Sheet, active: CellRef) -> Vec<TableHeadin
     let af = sh.autofilter.as_ref().filter(|af| af.range == tb.range);
     let mut out = Vec::new();
     for col in tb.range.start.col..=tb.range.end.col {
-        let w = sh.col_width(col) * geo.z;
+        let w = geo.col_w(sh, col);
         let off = col - tb.range.start.col;
         let Some(column) = tb.columns.get(off as usize) else { continue };
         if w <= 0.0 {

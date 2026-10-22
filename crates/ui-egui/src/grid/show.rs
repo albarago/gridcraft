@@ -8,7 +8,7 @@ use super::quadrant::{QuadrantPaint, mirror_painted, paint_quadrant};
 use super::selection::{SelectionPaintInput, paint_selection};
 use super::tables::{TableHeading, paint_filter_button, table_headings};
 use super::{
-    Align2, Arc, CfCache, Color32, DISPLAY_SCALE, Drag, MAX_COLS, MAX_ROWS, Painter, PaneQuad, RangeRef, Rect, Sense, Sheet, SheetApp, Stroke,
+    Align2, Arc, CfCache, Color32, Density, Drag, MAX_COLS, MAX_ROWS, Painter, PaneQuad, RangeRef, Rect, Sense, Sheet, SheetApp, Stroke,
     StrokeKind, Tokens, WHEEL_ZOOM_IDLE, WheelZoom, Workbook, col_to_letters, heading_font_size, json, pos2, theme, vec2, wheel_zoom_step,
     zoom_glide_step,
 };
@@ -72,15 +72,16 @@ pub fn show(app: &mut SheetApp, ui: &mut egui::Ui) {
         Rect::from_min_max(pos2((rect.left() + ruler).min(rect.right()), (rect.top() + ruler).min(rect.bottom())), rect.max)
     };
     let Some(lines) = sheet_lines(app, &wb, si) else { return };
+    let density = Density::of(&wb, app.grid.mac_density);
     let make_geo = |app: &mut SheetApp, scroll: egui::Vec2| -> Geo {
         if paper {
-            let probe = Geo::with_lines(sh, grid_rect, scroll, &lines);
+            let probe = Geo::with_lines(sh, grid_rect, scroll, &lines, Density::DESKTOP);
             if let Some(g) = crate::paper_view::grid_for(app, &wb, si, sh, probe.cells.size(), scroll) {
                 let g = crate::paper_view::with_dragged_margin(app, &wb, si, g);
                 return Geo::paged_with_lines(sh, grid_rect, scroll, g, &lines);
             }
         }
-        Geo::with_lines(sh, rect, scroll, &lines)
+        Geo::with_lines(sh, rect, scroll, &lines, density)
     };
     // Scrolling.
     let (scroll_delta, zoom_delta, modifiers, now) = ui.input(|i| (i.smooth_scroll_delta, i.zoom_delta(), i.modifiers, i.time));
@@ -115,7 +116,7 @@ pub fn show(app: &mut SheetApp, ui: &mut egui::Ui) {
             }
             app.grid.wheel_zoom = Some(zooming);
         } else if scroll_delta != egui::Vec2::ZERO {
-            let z = if paper { make_geo(app, view.scroll).z } else { sh.zoom as f32 / 100.0 * DISPLAY_SCALE };
+            let g = make_geo(app, view.scroll);
             let mut d = scroll_delta;
             // A horizontal swipe moves the content the way the fingers go, which is towards
             // higher columns on a mirrored sheet.
@@ -125,7 +126,7 @@ pub fn show(app: &mut SheetApp, ui: &mut egui::Ui) {
             if modifiers.shift && d.x == 0.0 {
                 d = vec2(d.y, 0.0);
             }
-            view.scroll -= d / z;
+            view.scroll -= vec2(d.x / g.zx, d.y / g.z);
         }
     }
     // A one-finger touch drag pans the sheet, the content following the finger; it doesn't select.
@@ -134,12 +135,12 @@ pub fn show(app: &mut SheetApp, ui: &mut egui::Ui) {
         app.grid.touch_pan = true;
     }
     if app.grid.touch_pan && resp.dragged() && ui.input(|i| i.multi_touch().is_none()) {
-        let z = if paper { make_geo(app, view.scroll).z } else { sh.zoom as f32 / 100.0 * DISPLAY_SCALE };
+        let g = make_geo(app, view.scroll);
         let mut d = resp.drag_delta();
         if sh.right_to_left {
             d.x = -d.x;
         }
-        view.scroll -= d / z;
+        view.scroll -= vec2(d.x / g.zx, d.y / g.z);
     }
     update_zoom_glide(app, ui, place, sh.zoom, now);
     view.scroll = view.scroll.max(egui::Vec2::ZERO);
@@ -150,7 +151,7 @@ pub fn show(app: &mut SheetApp, ui: &mut egui::Ui) {
         let g = make_geo(app, view.scroll);
         if let Some(pg) = &g.paper {
             let (ex, ey) = pg.extent();
-            max_x = if pg.cols_complete { (ex as f32 - g.cells.width() / g.z).max(0.0) } else { 1.0e9 };
+            max_x = if pg.cols_complete { (ex as f32 - g.cells.width() / g.zx).max(0.0) } else { 1.0e9 };
             max_y = if pg.rows_complete { (ey as f32 - g.cells.height() / g.z).max(0.0) } else { 1.0e9 };
         }
     }
@@ -341,9 +342,9 @@ impl<F: Fn(&mut SheetApp, egui::Vec2) -> Geo> ActiveCellVisibility<'_, F> {
         }
         if target.col >= geo.fc {
             if cr.left() < area.left() {
-                view.scroll.x -= (area.left() - cr.left()) / geo.z;
+                view.scroll.x -= (area.left() - cr.left()) / geo.zx;
             } else if cr.right() > area.right() - 2.0 {
-                view.scroll.x += ((cr.right() - area.right() + 2.0) / geo.z).min(cr.left() - area.left());
+                view.scroll.x += ((cr.right() - area.right() + 2.0) / geo.zx).min(cr.left() - area.left());
             }
         } else if from.is_some_and(|f| f.col >= geo.fc) {
             view.scroll.x = 0.0;
@@ -543,7 +544,7 @@ pub(crate) fn horizontal_scrollbar(app: &mut SheetApp, ui: &mut egui::Ui, track:
     let Some(geo) = app.grid.geo.clone() else { return };
     let Some(wb) = app.session.active().map(|d| d.wb.clone()) else { return };
     let Some(sh) = wb.active() else { return };
-    let visible = ((geo.cells.width() - geo.frozen_w) / geo.z).max(0.0);
+    let visible = ((geo.cells.width() - geo.frozen_w) / geo.zx).max(0.0);
     let scroll = app.view().scroll.x;
     let last = geo.used.map(|r| r.end.col.saturating_add(10)).unwrap_or(26).clamp(26, MAX_COLS - 1);
     let content = geo.scroll_left_of(sh, last);
@@ -578,7 +579,7 @@ pub(crate) fn horizontal_scrollbar(app: &mut SheetApp, ui: &mut egui::Ui, track:
     }
     if resp.hovered() {
         let d = ui.input(|i| i.smooth_scroll_delta);
-        next -= (if d.x != 0.0 { dir * d.x } else { d.y }) / geo.z;
+        next -= (if d.x != 0.0 { dir * d.x } else { d.y }) / geo.zx;
     }
     next = next.max(0.0);
     if next != scroll {
@@ -598,7 +599,7 @@ pub(crate) fn paint_headers(
     quads: &[PaneQuad],
     headings: &[TableHeading],
 ) {
-    let font = theme::ui_font(heading_font_size(geo.z));
+    let font = theme::ui_font(heading_font_size(geo.zoom));
     // The headers' own area: inside the outline bands.
     let r = Rect::from_min_max(pos2(geo.head_left(), geo.head_top()), geo.rect.max);
     let top = Rect::from_min_max(pos2(geo.cells.left(), r.top()), pos2(r.right(), geo.cells.top()));
@@ -622,7 +623,7 @@ pub(crate) fn paint_headers(
                 if !done_cols.insert((c, clip.left() as i32)) {
                     continue;
                 }
-                let w = sh.col_width(c) * geo.z;
+                let w = geo.col_w(sh, c);
                 if w <= 0.0 {
                     continue;
                 }
@@ -645,7 +646,7 @@ pub(crate) fn paint_headers(
                         // The name is cut off at the button, as a cell's text is at its neighbour.
                         let end = h.button.map_or(cr.right(), |b| b.left()) - 2.0;
                         let room = Rect::from_min_max(cr.min, pos2(end.max(cr.left()), cr.bottom())).intersect(pc.clip_rect());
-                        let pad = 4.0 * (geo.z / DISPLAY_SCALE).max(0.75);
+                        let pad = 4.0 * geo.zoom.max(0.75);
                         pc.with_clip_rect(room).text(pos2(cr.left() + pad, cr.center().y), Align2::LEFT_CENTER, &h.name, font.clone(), color);
                         if let Some(b) = h.button {
                             paint_filter_button(&pc, b, h.filtered);

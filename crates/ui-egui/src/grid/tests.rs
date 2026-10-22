@@ -31,8 +31,8 @@ fn explicit_left_and_right_keep_their_side_on_a_right_to_left_sheet() {
 
 #[test]
 fn heading_labels_scale_with_the_zoom_without_a_cap() {
-    use super::{DISPLAY_SCALE, heading_font_size};
-    let at = |percent: f32| heading_font_size(percent / 100.0 * DISPLAY_SCALE);
+    use super::heading_font_size;
+    let at = |percent: f32| heading_font_size(percent / 100.0);
     assert!((at(400.0) / at(100.0) - 4.0).abs() < 1e-4, "four times as large at 400%");
     assert!(at(200.0) > at(100.0) && at(400.0) > at(200.0));
     assert_eq!(at(10.0), 8.5, "never below a readable size");
@@ -529,4 +529,39 @@ fn kept_sheet_geometry_and_cf_statistics_follow_every_change() {
     assert_eq!(geo.y(&sh, 2), geo.y(&sh, 0), "rows 1 and 2 are hidden");
     assert!(!Arc::ptr_eq(&kept(&app).0, &ri));
     check_cf(&mut app);
+}
+
+#[test]
+fn mac_density_matches_excel_for_mac() {
+    use gridcraft_engine::model::{StyleTable, Workbook};
+    let book = |font: &str, size: f32| {
+        let mut wb = Workbook::new();
+        let mut normal = wb.styles.get(gridcraft_engine::model::StyleId::DEFAULT).clone();
+        (normal.font.name, normal.font.size) = (font.into(), size);
+        wb.styles = StyleTable::with_default(normal);
+        wb
+    };
+    let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(1440.0, 900.0));
+    // Measured in Excel for Mac at 100%: Calibri 11, a 14.80-character column (104 sheet px) is
+    // 89 px and a 15 pt row 15 px; Calibri 12, a 13-character column (104 sheet px) is 78 px.
+    for (font, size, px) in [("Calibri", 11.0, 89.0), ("Calibri", 12.0, 78.0)] {
+        let wb = book(font, size);
+        let mut sh = Sheet::new("S");
+        sh.cols.entry(1).or_default().size = Some(104.0);
+        let mac = Geo::with_density(&sh, rect, vec2(0.0, 0.0), Density::mac(&wb));
+        assert!((mac.col_w(&sh, 1) - px).abs() < 0.5, "{font} {size}: {}", mac.col_w(&sh, 1));
+        assert_eq!(mac.cell_rect(&sh, CellRef::new(0, 1)).height(), 15.0);
+        assert_eq!(mac.cell_rect(&sh, CellRef::new(0, 1)).left(), mac.x(&sh, 1));
+        // Hit testing follows the wider columns.
+        let mid = mac.cell_rect(&sh, CellRef::new(3, 1)).center();
+        assert_eq!(mac.cell_at(&sh, mid), CellRef::new(3, 1));
+    }
+    // The desktop density is unchanged: one scale for both axes.
+    let sh = Sheet::new("S");
+    let desk = Geo::with_density(&sh, rect, vec2(0.0, 0.0), Density::of(&book("Calibri", 11.0), false));
+    assert_eq!((desk.z, desk.zx, desk.zoom), (DISPLAY_SCALE, DISPLAY_SCALE, 1.0));
+    assert_eq!(Geo::new(&sh, rect, vec2(0.0, 0.0)).zx, DISPLAY_SCALE);
+    // A hostile Normal font size keeps a finite, bounded column factor.
+    let d = Density::mac(&book("Calibri", f32::NAN));
+    assert!(d.cols.is_finite() && (0.5..=2.0).contains(&d.cols));
 }

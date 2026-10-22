@@ -355,7 +355,7 @@ fn handle_column_header_press(app: &mut SheetApp, input: &InteractionInput<'_>, 
     if in_col_header {
         if let Some((c, x)) = col_edge(geo, sh, p.x) {
             begin_resize(app);
-            app.grid.drag = Drag::ResizeCol { col: c, start: p.x, orig: sh.col_width(c).max(0.0) * 0.0 + (x - geo.x(sh, c)) / geo.z, to: None };
+            app.grid.drag = Drag::ResizeCol { col: c, start: p.x, orig: (x - geo.x(sh, c)) / geo.zx, to: None };
             return;
         }
         let c = geo.col_at(sh, p.x);
@@ -769,7 +769,7 @@ fn handle_dragging(app: &mut SheetApp, input: &InteractionInput<'_>) {
             }
             Drag::MoveCols { source, .. } => {
                 let col = geo.col_at(sh, p.x.clamp(geo.cells.left() + 1.0, geo.cells.right() - 1.0));
-                let midpoint = geo.x(sh, col) + sh.col_width(col) * geo.z * 0.5;
+                let midpoint = geo.x(sh, col) + geo.col_w(sh, col) * 0.5;
                 let before = (col + u32::from(p.x >= midpoint)).min(MAX_COLS - 1);
                 let before = (!(source.start.col..=source.end.col + 1).contains(&before)).then_some(before);
                 app.grid.drag = Drag::MoveCols { source, before };
@@ -777,7 +777,7 @@ fn handle_dragging(app: &mut SheetApp, input: &InteractionInput<'_>) {
             }
             Drag::ResizeCol { col, start, orig, to } => {
                 let max = gridcraft_engine::model::max_col_width(wb.digit_width());
-                let w = nan_safe_size(orig + (p.x - start) / geo.z).min(max);
+                let w = nan_safe_size(orig + (p.x - start) / geo.zx).min(max);
                 app.toast = Some((column_width_tip(app.ui.language, w, wb.digit_width()), crate::now_ms()));
                 // Preview on the dragged column only; the release applies it to the selection. A
                 // rejected size leaves the last shown preview (and `to`) as it was.
@@ -1184,7 +1184,7 @@ fn freeze_boundary(geo: &Geo, sh: &Sheet, p: Pos2, cols: bool) -> u32 {
         let c = geo.col_at(sh, p.x);
         let (l, r) = (geo.x(sh, c), geo.x_end(sh, c));
         let b = if p.x - l > r - p.x { c.saturating_add(1) } else { c };
-        let room = geo.ci.at((((geo.cells.width() - 40.0) / geo.z).max(0.0)) as f64);
+        let room = geo.ci.at((((geo.cells.width() - 40.0) / geo.zx).max(0.0)) as f64);
         b.min(room).min(MAX_COLS - 1)
     } else {
         if p.y <= geo.cells.top() {
@@ -1207,7 +1207,7 @@ pub(super) fn paint_freeze_handles(p: &Painter, geo: &Geo, sh: &Sheet, drag: &Dr
     if let Drag::Freeze { cols, to: Some(to) } = *drag {
         let stroke = Stroke::new(2.0, t.accent);
         if cols {
-            let x = geo.cells.left() + sh.col_left(to) as f32 * geo.z;
+            let x = geo.cells.left() + sh.col_left(to) as f32 * geo.zx;
             p.line_segment([pos2(x, geo.head_top()), pos2(x, geo.cells.bottom())], stroke);
         } else {
             let y = geo.cells.top() + sh.row_top(to) as f32 * geo.z;
@@ -1219,7 +1219,7 @@ pub(super) fn paint_freeze_handles(p: &Painter, geo: &Geo, sh: &Sheet, drag: &Dr
 pub(super) fn col_edge(geo: &Geo, sh: &Sheet, x: f32) -> Option<(u32, f32)> {
     let c = geo.col_at(sh, x);
     for cc in [c, c.saturating_sub(1)] {
-        let edge = geo.x(sh, cc) + sh.col_width(cc) * geo.z;
+        let edge = geo.x(sh, cc) + geo.col_w(sh, cc);
         if (x - edge).abs() <= 4.0 {
             return Some((cc, edge));
         }
@@ -1300,7 +1300,8 @@ fn drag_object(app: &mut SheetApp, geo: &Geo, sh: &Sheet, p: Pos2) {
     let Drag::Object { obj, start, orig, handle, stepped } = app.grid.drag.clone() else { return };
     let d = (p - start) / geo.z;
     let (cell, dx, dy, w, h) = orig;
-    let x0 = sh.col_left(cell.col) as f32 + dx;
+    let column_scale = geo.zx / geo.z;
+    let x0 = sh.col_left(cell.col) as f32 * column_scale + dx;
     let y0 = sh.row_top(cell.row) as f32 + dy;
     let frame_deg = crate::chartview::frame_of(sh, obj).0;
     let [x0, y0, x1, y1] = match handle {
@@ -1319,10 +1320,10 @@ fn drag_object(app: &mut SheetApp, geo: &Geo, sh: &Sheet, p: Pos2) {
         }
     };
     // Re-anchor at the cell under the new top-left.
-    let nc = CellRef::new(sh.row_at(y0 as f64), sh.col_at(x0 as f64));
+    let nc = CellRef::new(sh.row_at(y0 as f64), sh.col_at(f64::from(x0 / column_scale)));
     let mut params = json!({
         "kind": obj.kind.name(), "id": obj.id, "at": nc.a1(),
-        "dx": x0 - sh.col_left(nc.col) as f32, "dy": y0 - sh.row_top(nc.row) as f32,
+        "dx": x0 - sh.col_left(nc.col) as f32 * column_scale, "dy": y0 - sh.row_top(nc.row) as f32,
     });
     // Only a handle changes the size. A body move sends none, so the engine keeps whatever the
     // object has: a file can make it larger than `object.move` accepts for a new size, and
@@ -1384,7 +1385,7 @@ fn chart_data_target(geo: &Geo, sh: &Sheet, orig: RangeRef, corner: crate::objec
     let row = geo.row_at(sh, y);
     let row_line = nearest_line(geo.y(sh, row), sh.row_height(row) * geo.z, row, y, MAX_ROWS);
     let col = geo.col_at(sh, x);
-    let col_line = nearest_line(geo.x(sh, col), sh.col_width(col) * geo.z, col, x, MAX_COLS);
+    let col_line = nearest_line(geo.x(sh, col), geo.col_w(sh, col), col, x, MAX_COLS);
     let (r0, r1) = between_lines(if sy < 0 { orig.end.row.saturating_add(1) } else { orig.start.row }, row_line, sy);
     let (c0, c1) = between_lines(if sx < 0 { orig.end.col.saturating_add(1) } else { orig.start.col }, col_line, sx);
     RangeRef::new(CellRef::new(r0, c0), CellRef::new(r1, c1))
