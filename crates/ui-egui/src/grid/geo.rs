@@ -232,6 +232,18 @@ impl Geo {
         let b = self.cell_rect(sh, r.end);
         Rect::from_min_max(a.min, b.max)
     }
+    /// Sheet point under a logical screen point, through the cell under it, so frozen panes and
+    /// pages map right. Horizontal offsets count in `zx`, so a point stays inside its column.
+    pub fn sheet_point(&self, sh: &Sheet, p: Pos2) -> [f32; 2] {
+        let c = self.cell_at(sh, p);
+        [sh.col_left(c.col) as f32 + (p.x - self.x(sh, c.col)) / self.zx, sh.row_top(c.row) as f32 + (p.y - self.y(sh, c.row)) / self.z]
+    }
+    /// Logical screen point of a sheet point: the inverse of `sheet_point`.
+    pub fn screen_point(&self, sh: &Sheet, q: [f32; 2]) -> Pos2 {
+        let (col, row) = (sh.col_at(q[0].max(0.0) as f64), sh.row_at(q[1].max(0.0) as f64));
+        pos2(self.x(sh, col) + (q[0] - sh.col_left(col) as f32) * self.zx, self.y(sh, row) + (q[1] - sh.row_top(row) as f32) * self.z)
+    }
+
     pub fn col_at(&self, _sh: &Sheet, x: f32) -> u32 {
         if let Some(pg) = &self.paper {
             return pg.col_at(self.scroll.x as f64 + ((x - self.cells.left()) / self.zx) as f64);
