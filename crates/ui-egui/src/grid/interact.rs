@@ -776,7 +776,8 @@ fn handle_dragging(app: &mut SheetApp, input: &InteractionInput<'_>) {
                 scroll_by(app, vec2(auto.x, 0.0));
             }
             Drag::ResizeCol { col, start, orig, to } => {
-                let w = nan_safe_size(orig + (p.x - start) / geo.z);
+                let max = gridcraft_engine::model::max_col_width(wb.digit_width());
+                let w = nan_safe_size(orig + (p.x - start) / geo.z).min(max);
                 app.toast = Some((column_width_tip(app.ui.language, w, wb.digit_width()), crate::now_ms()));
                 // Preview on the dragged column only; the release applies it to the selection. A
                 // rejected size leaves the last shown preview (and `to`) as it was.
