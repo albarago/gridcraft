@@ -548,13 +548,16 @@ fn mac_density_matches_excel_for_mac() {
         let wb = book(font, size);
         let mut sh = Sheet::new("S");
         sh.cols.entry(1).or_default().size = Some(104.0);
-        let mac = Geo::with_density(&sh, rect, vec2(0.0, 0.0), Density::mac(&wb));
-        assert!((mac.col_w(&sh, 1) - px).abs() < 0.5, "{font} {size}: {}", mac.col_w(&sh, 1));
-        assert_eq!(mac.cell_rect(&sh, CellRef::new(0, 1)).height(), 15.0);
-        assert_eq!(mac.cell_rect(&sh, CellRef::new(0, 1)).left(), mac.x(&sh, 1));
-        // Hit testing follows the wider columns.
-        let mid = mac.cell_rect(&sh, CellRef::new(3, 1)).center();
-        assert_eq!(mac.cell_at(&sh, mid), CellRef::new(3, 1));
+        for zoom in [100, 120] {
+            sh.zoom = zoom;
+            let factor = f32::from(zoom) / 100.0;
+            let mac = Geo::with_density(&sh, rect, vec2(0.0, 0.0), Density::mac(&wb));
+            assert!((mac.col_w(&sh, 1) - px * factor).abs() < 0.5, "{font} {size} at {zoom}%: {}", mac.col_w(&sh, 1));
+            let cell = CellRef::new(3, 1);
+            let rc = mac.cell_rect(&sh, cell);
+            assert!((rc.height() - 15.0 * factor).abs() < 0.01);
+            assert_eq!(mac.cell_at(&sh, pos2(rc.right() - 0.5, rc.center().y)), cell);
+        }
     }
     // The desktop density is unchanged: one scale for both axes.
     let sh = Sheet::new("S");
@@ -601,30 +604,21 @@ fn ink_points_stay_in_their_column_at_mac_density() {
 /// Saves a pen stroke through `drawn` as `draw.stroke` does, then checks that its painted points
 /// and its rectangle are where the pen was.
 fn assert_ink_drawn_where_the_pen_was(geo: &Geo, sh: &Sheet, drawn: &[Pos2]) {
-    use gridcraft_engine::model::{Anchor, AnchorMode, Color, Shape, ShapeKind};
     let pts: Vec<[f32; 2]> = drawn.iter().map(|p| geo.sheet_point(sh, *p)).collect();
-    let (minx, miny) = (pts.iter().map(|q| q[0]).fold(f32::INFINITY, f32::min), pts.iter().map(|q| q[1]).fold(f32::INFINITY, f32::min));
-    let (maxx, maxy) = (pts.iter().map(|q| q[0]).fold(0.0, f32::max), pts.iter().map(|q| q[1]).fold(0.0, f32::max));
-    let cell = CellRef::new(sh.row_at(miny as f64), sh.col_at(minx as f64));
-    let anchor = Anchor {
-        cell,
-        dx: minx - sh.col_left(cell.col) as f32,
-        dy: miny - sh.row_top(cell.row) as f32,
-        width: maxx - minx,
-        height: maxy - miny,
-        mode: AnchorMode::Absolute,
-    };
-    let text = pts.iter().map(|q| format!("{:.1},{:.1}", q[0] - minx, q[1] - miny)).collect::<Vec<_>>().join(";");
-    let ink = Shape { id: 1, kind: ShapeKind::Ink, anchor, fill: Color::Auto, line: Color::Auto, text, format: Default::default() };
-    let painted = crate::chartview::ink_screen_points(geo, sh, &ink);
+    let mut wb = Workbook::new();
+    wb.sheets[0] = Arc::new(sh.clone());
+    let mut session = gridcraft_engine::Session::new();
+    session.add_document(gridcraft_engine::DocState::new(wb, None, "Ink".into(), gridcraft_engine::Trust::Local));
+    session.execute("draw.stroke", json!({"points": pts})).unwrap();
+    let ink = &session.doc().unwrap().wb.active().unwrap().shapes[0];
+    let painted = crate::chartview::ink_screen_points(geo, sh, ink);
     assert_eq!(painted.len(), drawn.len());
     for (p, d) in painted.iter().zip(drawn) {
         assert!((*p - *d).length() < 0.2, "drawn at {d:?}, painted at {p:?}");
     }
-    let r = crate::chartview::shape_rect(geo, sh, &ink);
+    let r = crate::chartview::shape_rect(geo, sh, ink);
     assert!(drawn.iter().all(|d| r.expand(0.2).contains(*d)), "{r:?} misses {drawn:?}");
     // The rectangle covers the stroke's width too, so a flat stroke is never culled or missed.
-    let w = gridcraft_engine::cmd::draw::ink_width(&ink) * geo.z;
+    let w = gridcraft_engine::cmd::draw::ink_width(ink) * geo.z;
     assert!(r.width() >= w && r.height() >= w, "{r:?} is thinner than the {w} px stroke");
 }
-

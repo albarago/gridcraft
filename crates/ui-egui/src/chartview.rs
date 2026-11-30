@@ -658,9 +658,16 @@ pub fn chart_data_handle(app: &SheetApp, geo: &Geo, sh: &Sheet, p: Pos2) -> Opti
         .map(|(h, _)| (id, data.values, h))
 }
 
+pub(crate) fn ink_shape(sh: &Sheet, o: ObjRef) -> Option<&Shape> {
+    if o.kind != ObjKind::Shape {
+        return None;
+    }
+    sh.shapes.iter().find(|s| s.id == o.id && s.kind == ShapeKind::Ink)
+}
+
 /// Where object `o` sits on the sheet (logical coordinates), when it exists on `sh`.
 pub fn object_rect(geo: &Geo, sh: &Sheet, o: ObjRef) -> Option<Rect> {
-    sh.object_anchor(o).map(|a| anchor_rect(geo, sh, &a))
+    if let Some(ink) = ink_shape(sh, o) { Some(shape_rect(geo, sh, ink)) } else { sh.object_anchor(o).map(|a| anchor_rect(geo, sh, &a)) }
 }
 
 /// The resize handle of the selected object under `p`, with the object and its rect. Handles

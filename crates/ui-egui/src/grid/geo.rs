@@ -5,9 +5,11 @@ use super::{Arc, COL_HEADER_H, CellRef, DISPLAY_SCALE, Density, LineIndex, MAX_C
 pub struct Geo {
     pub rect: Rect,
     pub cells: Rect,
+    /// Screen points per sheet unit for rows, text and objects.
     pub z: f32,
     /// Screen points per sheet unit for column widths.
     pub zx: f32,
+    /// The worksheet zoom, including print scaling in Page Layout.
     pub zoom: f32,
     pub header_w: f32,
     pub header_h: f32,
@@ -140,7 +142,7 @@ impl Geo {
         let mut g = Geo::with_lines(sh, rect, scroll, lines, Density::DESKTOP);
         let zoom = (sh.zoom as f32 / 100.0).clamp(0.1, 4.0);
         g.zoom = zoom * grid.scale.clamp(0.1, 4.0);
-        g.z = g.zoom * DISPLAY_SCALE;
+        g.z = zoom * DISPLAY_SCALE * grid.scale.clamp(0.1, 4.0);
         g.zx = g.z;
         (g.fr, g.fc, g.frozen_w, g.frozen_h) = (0, 0, 0.0, 0.0);
         g.paper = Some(grid);
@@ -207,12 +209,13 @@ impl Geo {
             self.cells.top() + self.frozen_h + (self.ri.start(row) as f32 - self.ri.start(self.fr) as f32 - self.scroll.y) * self.z
         }
     }
-    /// Screen x of `col`'s right edge. Not `x(col + 1)`: across the freeze line (and between
-    /// pages) the next column is laid out elsewhere (#2544).
+    /// On-screen width of a column.
     pub fn col_w(&self, sh: &Sheet, col: u32) -> f32 {
         sh.col_width(col) * self.zx
     }
 
+    /// Screen x of `col`'s right edge. Not `x(col + 1)`: across the freeze line (and between
+    /// pages) the next column is laid out elsewhere (#2544).
     pub fn x_end(&self, sh: &Sheet, col: u32) -> f32 {
         self.x(sh, col) + self.col_w(sh, col)
     }

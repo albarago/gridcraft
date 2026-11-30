@@ -42,6 +42,7 @@ impl WindowUi {
         WindowUi {
             ribbon_tab: ribbon_tab.to_string(),
             grid: grid::GridState {
+                mac_density: like.mac_density,
                 last_border: like.last_border.clone(),
                 last_fill: like.last_fill.clone(),
                 last_font_color: like.last_font_color.clone(),

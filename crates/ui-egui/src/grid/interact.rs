@@ -1236,7 +1236,7 @@ pub(super) fn hidden_row_edge(geo: &Geo, sh: &Sheet, y: f32) -> Option<u32> {
 const NUDGE: f32 = 6.0;
 
 /// Arrow keys aimed at the selected object rather than the cells: they nudge it.
-pub(super) fn object_key(app: &mut SheetApp, sh: &Sheet, key: egui::Key, m: egui::Modifiers) -> bool {
+pub(super) fn object_key(app: &mut SheetApp, geo: &Geo, sh: &Sheet, key: egui::Key, m: egui::Modifiers) -> bool {
     use egui::Key;
     let Some(o) = app.selected_object else { return false };
     let step = if m.ctrl || m.alt { 1.0 } else { NUDGE };
@@ -1254,11 +1254,11 @@ pub(super) fn object_key(app: &mut SheetApp, sh: &Sheet, key: egui::Key, m: egui
         return false;
     }
     let Some(a) = sh.object_anchor(o) else { return false };
-    let x0 = (sh.col_left(a.cell.col) as f32 + a.dx + d.x).max(0.0);
+    let column_scale = geo.zx / object_x_scale(geo, sh, o);
+    let x0 = (sh.col_left(a.cell.col) as f32 * column_scale + a.dx + d.x).max(0.0);
     let y0 = (sh.row_top(a.cell.row) as f32 + a.dy + d.y).max(0.0);
-    let nc = CellRef::new(sh.row_at(f64::from(y0)), sh.col_at(f64::from(x0)));
-    let params =
-        json!({"kind": o.kind.name(), "id": o.id, "at": nc.a1(), "dx": x0 - sh.col_left(nc.col) as f32, "dy": y0 - sh.row_top(nc.row) as f32});
+    let nc = CellRef::new(sh.row_at(f64::from(y0)), sh.col_at(f64::from(x0 / column_scale)));
+    let params = json!({"kind": o.kind.name(), "id": o.id, "at": nc.a1(), "dx": x0 - sh.col_left(nc.col) as f32 * column_scale, "dy": y0 - sh.row_top(nc.row) as f32});
     app.run_or_alert("object.move", params);
     true
 }
@@ -1278,13 +1278,19 @@ fn rotate_object(app: &mut SheetApp, obj: ObjRef, rect: Rect, p: Pos2, snap: boo
     }
 }
 
+// Ink offsets are in column units, while other objects keep their own physical width.
+fn object_x_scale(geo: &Geo, sh: &Sheet, obj: ObjRef) -> f32 {
+    if crate::chartview::ink_shape(sh, obj).is_some() { geo.zx } else { geo.z }
+}
+
 /// Moves the dragged object, or resizes it from the grabbed handle, to follow the pointer at `p`
 /// (logical coordinates). The whole drag coalesces into one undo step of its own.
 fn drag_object(app: &mut SheetApp, geo: &Geo, sh: &Sheet, p: Pos2) {
     let Drag::Object { obj, start, orig, handle, stepped } = app.grid.drag.clone() else { return };
-    let d = (p - start) / geo.z;
+    let x_scale = object_x_scale(geo, sh, obj);
+    let d = vec2((p.x - start.x) / x_scale, (p.y - start.y) / geo.z);
     let (cell, dx, dy, w, h) = orig;
-    let column_scale = geo.zx / geo.z;
+    let column_scale = geo.zx / x_scale;
     let x0 = sh.col_left(cell.col) as f32 * column_scale + dx;
     let y0 = sh.row_top(cell.row) as f32 + dy;
     let frame_deg = crate::chartview::frame_of(sh, obj).0;

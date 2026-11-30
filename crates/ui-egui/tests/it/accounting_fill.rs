@@ -2,9 +2,12 @@
 //! across its cell, and one too wide for its column shows #### instead of losing its leading digits.
 
 use egui::Shape;
-use gridcraft_engine::Session;
 use gridcraft_engine::core::CellRef;
-use gridcraft_ui_egui::{SheetApp, grid::Geo};
+use gridcraft_engine::{DocState, Session, Trust};
+use gridcraft_ui_egui::{
+    SheetApp,
+    grid::{Density, Geo},
+};
 use serde_json::json;
 
 type Harness = egui_kittest::Harness<'static, SheetApp>;
@@ -74,4 +77,52 @@ fn fill_spreads_a_fitting_number_across_its_cell() {
     // The fill pushes the value to the right edge (less the trailing `_-` space).
     assert!(b1.right() - (x + w) < 6.0, "B1 ends at its right edge: {drawn:?} in {b1:?}");
     assert!(*x - b1.left() < 6.0, "the fill starts at the left edge: {drawn:?} in {b1:?}");
+}
+
+#[test]
+fn mac_density_keeps_crc_accounting_values_visible_at_saved_zoom() {
+    let mut source = Session::new();
+    source.new_workbook();
+    let widths = [84, 90, 96, 102, 108, 114, 120];
+    source.execute("range.setValues", json!({"range": "A1:G1", "values": [vec![1234567.89; 7]]})).unwrap();
+    source
+        .execute(
+            "home.formatCells",
+            json!({"range": "A1:G1", "style": {"num_fmt": r#"_-"CRC"* #,##0.00_-;_-"CRC"* -#,##0.00_-;_-"CRC"* "-"??_-;_-@_-"#}}),
+        )
+        .unwrap();
+    for (index, width) in widths.into_iter().enumerate() {
+        let col = gridcraft_engine::core::col_to_letters(index as u32);
+        source.execute("home.columnWidth", json!({"cols": format!("{col}:{col}"), "width": width})).unwrap();
+    }
+    let path = "crc-accounting.xlsx";
+    for zoom in [100, 120] {
+        source.execute("view.zoom", json!({"percent": zoom})).unwrap();
+        let bytes = gridcraft_engine::io::save_bytes(&source.doc().unwrap().wb, path).unwrap();
+        let (wb, _) = gridcraft_engine::io::open_bytes(path, &bytes).unwrap();
+        assert_eq!(wb.active().unwrap().zoom, zoom);
+        let draw = |mac| {
+            let mut session = Session::new();
+            session.new_workbook();
+            let mut app = crate::common::app(session);
+            app.grid.mac_density = mac;
+            app.follow_active_window();
+            app.session.add_document(DocState::new(wb.clone(), None, path.into(), Trust::Local));
+            app.follow_active_window();
+            let h = crate::common::harness_with(crate::common::builder().with_size(egui::vec2(1200.0, 800.0)), app, 4);
+            let app = h.state();
+            let sh = wb.active().unwrap();
+            let geo = Geo::with_density(sh, app.grid.rect.unwrap(), app.view().scroll, Density::of(&wb, mac));
+            let values = texts(&h, |t| t.contains("CRC") && t.contains("1,234,567.89"));
+            let amount_fits = |(col, width): (usize, i32)| {
+                assert_eq!(sh.col_width(col as u32), width as f32);
+                let cell = geo.cell_rect(sh, CellRef::new(0, col as u32));
+                values.iter().any(|(_, x, w)| *x >= cell.left() && x + w <= cell.right() + 0.5)
+            };
+            widths.into_iter().enumerate().filter(|&entry| amount_fits(entry)).count()
+        };
+        let desktop = draw(false);
+        let mac = draw(true);
+        assert!(mac > desktop, "at {zoom}% zoom, Mac fit {mac} amounts and desktop fit {desktop}");
+    }
 }

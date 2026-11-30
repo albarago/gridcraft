@@ -84,7 +84,7 @@ pub(super) fn keyboard(app: &mut SheetApp, ctx: &egui::Context, resp: &egui::Res
             egui::Event::Key { key, physical_key, pressed: true, modifiers: m, .. } => {
                 use egui::Key;
                 let Some(m) = selection_mode_key(app, sh, key, m) else { continue };
-                let nudged = object_key(app, sh, key, m);
+                let nudged = object_key(app, geo, sh, key, m);
                 if nudged || crate::keymap::dispatch(app, ctx, key, physical_key, m, geo, sh) {
                     shortcut_ran |= !nudged;
                     continue;
